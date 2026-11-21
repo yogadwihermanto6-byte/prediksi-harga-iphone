@@ -4,8 +4,100 @@ import 'package:http/http.dart' as http;
 import '../models/prediction_result.dart';
 import '../models/vision_result.dart';
 
+class AuthResult {
+  final bool success;
+  final String message;
+  final String username;
+  final String namaLengkap;
+  final String? fotoProfil;
+
+  const AuthResult({
+    required this.success,
+    required this.message,
+    required this.username,
+    required this.namaLengkap,
+    this.fotoProfil,
+  });
+
+  factory AuthResult.fromJson(dynamic json) {
+    return AuthResult(
+      success: json['success'] == true,
+      message: (json['message'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      namaLengkap: (json['nama_lengkap'] ?? '').toString(),
+      fotoProfil: json['foto_profil']?.toString(),
+    );
+  }
+}
+
 class IphoneApi {
   static const baseUrl = 'http://127.0.0.1:8000';
+
+  static Future<AuthResult> login({
+    required String username,
+    required String password,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/api/v1/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'username': username,
+        'password': password,
+      }),
+    ).timeout(const Duration(seconds: 10));
+
+    if (response.statusCode != 200) {
+      throw Exception(_extractError(response));
+    }
+
+    return AuthResult.fromJson(jsonDecode(response.body));
+  }
+
+  static Future<AuthResult> register({
+    required String namaLengkap,
+    required String username,
+    required String password,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/api/v1/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'nama_lengkap': namaLengkap,
+        'username': username,
+        'password': password,
+      }),
+    ).timeout(const Duration(seconds: 10));
+
+    if (response.statusCode != 200) {
+      throw Exception(_extractError(response));
+    }
+
+    return AuthResult.fromJson(jsonDecode(response.body));
+  }
+
+  static Future<AuthResult> updateProfile({
+    required String username,
+    required String namaLengkap,
+    String? newPassword,
+    String? fotoProfil,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/api/v1/profile/update'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'username': username,
+        'nama_lengkap': namaLengkap,
+        'new_password': newPassword,
+        'foto_profil': fotoProfil,
+      }),
+    ).timeout(const Duration(seconds: 15));
+
+    if (response.statusCode != 200) {
+      throw Exception(_extractError(response));
+    }
+
+    return AuthResult.fromJson(jsonDecode(response.body));
+  }
 
   static Future<PredictionResult> predict({
     required String model,
@@ -129,25 +221,25 @@ class IphoneApi {
     return detail;
   }
 
-  static Future<List<dynamic>> getHistory() async {
+  static Future<List> getHistory() async {
     final response = await http.get(
       Uri.parse('$baseUrl/api/v1/history'),
     ).timeout(const Duration(seconds: 10));
 
     if (response.statusCode == 200) {
-      return jsonDecode(response.body)['data'] as List<dynamic>;
+      return jsonDecode(response.body)['data'] as List;
     }
     return [];
   }
 
-  static Future<List<dynamic>> getDataset({String? model}) async {
+  static Future<List> getDataset({String? model}) async {
     final uri = model != null
         ? Uri.parse('$baseUrl/api/v1/dataset?model=${Uri.encodeComponent(model)}')
         : Uri.parse('$baseUrl/api/v1/dataset');
     final response = await http.get(uri).timeout(const Duration(seconds: 10));
 
     if (response.statusCode == 200) {
-      return jsonDecode(response.body)['data'] as List<dynamic>;
+      return jsonDecode(response.body)['data'] as List;
     }
     return [];
   }

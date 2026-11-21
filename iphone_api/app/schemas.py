@@ -40,3 +40,29 @@ class DeviceInfoVisionResponse(BaseModel):
     confidence: float
     metode: str
     catatan: str
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=50)
+    password: str = Field(min_length=3, max_length=100)
+
+
+class RegisterRequest(BaseModel):
+    nama_lengkap: str = Field(min_length=2, max_length=100)
+    username: str = Field(min_length=3, max_length=50)
+    password: str = Field(min_length=4, max_length=100)
+
+
+class UpdateProfileRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=50)
+    nama_lengkap: str = Field(min_length=2, max_length=100)
+    new_password: Optional[str] = Field(default=None, max_length=100)
+    foto_profil: Optional[str] = None
+
+
+class AuthResponse(BaseModel):
+    success: bool
+    message: str
+    username: str
+    nama_lengkap: str
+    foto_profil: Optional[str] = None

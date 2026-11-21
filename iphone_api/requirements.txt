@@ -11,3 +11,4 @@ pillow
 opencv-python-headless
 google-genai
 rapidocr-onnxruntime
+pymysql

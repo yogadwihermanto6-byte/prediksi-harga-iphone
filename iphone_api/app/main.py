@@ -1,12 +1,17 @@
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional
+import pymysql
 from .schemas import (
     IphoneRequest,
     IphoneResponse,
     VisionConditionResponse,
     BatteryHealthVisionResponse,
     DeviceInfoVisionResponse,
+    LoginRequest,
+    RegisterRequest,
+    UpdateProfileRequest,
+    AuthResponse,
 )
 from .model_service import predict_price
 from .vision_service import (
@@ -15,6 +20,7 @@ from .vision_service import (
     analyze_device_info_screenshot,
 )
 from .database import init_db, simpan_riwayat, ambil_riwayat, ambil_dataset_excel
+from .auth_db import init_mysql_auth, authenticate_user, register_user, update_user_profile
 
 app = FastAPI(title="iPhone 11-17 Price Prediction API")
 
@@ -27,11 +33,92 @@ app.add_middleware(
 )
 
 init_db()
+init_mysql_auth()
+
+
+@app.get("/")
+def root():
+    return {
+        "message": "iPhone 11-17 Price Prediction API aktif",
+        "docs": "http://127.0.0.1:8000/docs",
+    }
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/api/v1/login", response_model=AuthResponse)
+def login(req: LoginRequest):
+    try:
+        user = authenticate_user(req.username, req.password)
+    except pymysql.MySQLError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Gagal terhubung ke MySQL (phpMyAdmin). Pastikan XAMPP MySQL sudah berjalan. ({e})",
+        )
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Username atau password salah.")
+
+    return AuthResponse(
+        success=True,
+        message="Login berhasil.",
+        username=user["username"],
+        nama_lengkap=user["nama_lengkap"],
+        foto_profil=user.get("foto_profil"),
+    )
+
+
+@app.post("/api/v1/register", response_model=AuthResponse)
+def register(req: RegisterRequest):
+    try:
+        user = register_user(req.nama_lengkap, req.username, req.password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except pymysql.MySQLError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Gagal terhubung ke MySQL (phpMyAdmin). Pastikan XAMPP MySQL sudah berjalan. ({e})",
+        )
+
+    return AuthResponse(
+        success=True,
+        message="Registrasi berhasil. Akun tersimpan di phpMyAdmin.",
+        username=user["username"],
+        nama_lengkap=user["nama_lengkap"],
+        foto_profil=user.get("foto_profil"),
+    )
+
+
+@app.post("/api/v1/profile/update", response_model=AuthResponse)
+def update_profile(req: UpdateProfileRequest):
+    if req.new_password and len(req.new_password.strip()) > 0 and len(req.new_password.strip()) < 4:
+        raise HTTPException(status_code=400, detail="Password baru minimal 4 karakter.")
+
+    try:
+        user = update_user_profile(
+            username=req.username,
+            nama_lengkap=req.nama_lengkap,
+            new_password=req.new_password,
+            foto_profil=req.foto_profil,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except pymysql.MySQLError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Gagal terhubung ke MySQL (phpMyAdmin). ({e})",
+        )
+
+    return AuthResponse(
+        success=True,
+        message="Profil berhasil diperbarui.",
+        username=user["username"],
+        nama_lengkap=user["nama_lengkap"],
+        foto_profil=user.get("foto_profil"),
+    )
 
 
 @app.post("/api/v1/predict", response_model=IphoneResponse)

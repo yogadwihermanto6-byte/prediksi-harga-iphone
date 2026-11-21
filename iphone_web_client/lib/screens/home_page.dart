@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -6,9 +7,19 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/prediction_result.dart';
 import '../models/vision_result.dart';
 import '../services/iphone_api.dart';
+import 'login_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  final String username;
+  final String namaLengkap;
+  final String? fotoProfil;
+
+  const HomePage({
+    super.key,
+    this.username = 'admin',
+    this.namaLengkap = 'Administrator',
+    this.fotoProfil,
+  });
 
   @override
   State createState() => _HomePageState();
@@ -21,6 +32,12 @@ class _HomePageState extends State<HomePage> {
   // 2 = Tentang Kami
   int selectedMenuIndex = 0;
   bool isSidebarExpanded = true;
+
+  // Data Profil Pengguna Aktif
+  late String currentUsername;
+  late String currentNamaLengkap;
+  String? currentFotoProfilBase64;
+  Uint8List? currentFotoProfilBytes;
 
   // 1. Pemetaan Seri ke Model sesuai Database Excel
   final seriToModels = {
@@ -160,7 +177,6 @@ class _HomePageState extends State<HomePage> {
 
   int get uploadedPhotoCount => sideImages.where((img) => img != null).length;
 
-  // Status penguncian input manual
   bool get isKondisiLocked => uploadedPhotoCount > 0 || visionResult != null;
   bool get isBatteryHealthLocked => bhScreenshotBytes != null;
   bool get isDeviceInfoLocked => aboutScreenshotBytes != null;
@@ -183,7 +199,27 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    currentUsername = widget.username;
+    currentNamaLengkap = widget.namaLengkap;
+    currentFotoProfilBase64 = widget.fotoProfil;
+    currentFotoProfilBytes = _decodeBase64Safe(widget.fotoProfil);
     loadData();
+  }
+
+  Uint8List? _decodeBase64Safe(String? b64) {
+    if (b64 == null || b64.trim().isEmpty) return null;
+    try {
+      return base64Decode(b64);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _getInitials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return 'U';
+    if (parts.length == 1) return parts.first[0].toUpperCase();
+    return (parts[0][0] + parts[1][0]).toUpperCase();
   }
 
   Future loadData() async {
@@ -240,6 +276,287 @@ class _HomePageState extends State<HomePage> {
     if (!validGaransi.contains(selectedGaransi)) {
       selectedGaransi = validGaransi.first;
       selectedSisaGaransi = 0;
+    }
+  }
+
+  // ===========================================================================
+  // DIALOG EDIT PROFIL & KONFIRMASI LOG OUT (DARI POPOVER FOTO PROFIL)
+  // ===========================================================================
+  Future<void> _showEditProfileDialog() async {
+    final namaCtrl = TextEditingController(text: currentNamaLengkap);
+    final passCtrl = TextEditingController();
+    Uint8List? tempPhotoBytes = currentFotoProfilBytes;
+    String? tempPhotoBase64 = currentFotoProfilBase64;
+    bool photoRemoved = false;
+    bool saving = false;
+    bool obscurePass = true;
+    String? dialogError;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Edit Profil',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                  IconButton(
+                    onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 400,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Preview Foto Profil + Tombol Ubah/Hapus Foto
+                      Center(
+                        child: Column(
+                          children: [
+                            CircleAvatar(
+                              radius: 44,
+                              backgroundColor: const Color(0xFF1E429F),
+                              backgroundImage:
+                                  tempPhotoBytes != null ? MemoryImage(tempPhotoBytes!) : null,
+                              child: tempPhotoBytes == null
+                                  ? Text(
+                                      _getInitials(namaCtrl.text),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 26,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: saving
+                                      ? null
+                                      : () async {
+                                          try {
+                                            final XFile? picked = await _picker.pickImage(
+                                              source: ImageSource.gallery,
+                                              maxWidth: 400,
+                                              imageQuality: 75,
+                                            );
+                                            if (picked == null) return;
+                                            final bytes = await picked.readAsBytes();
+                                            setDialogState(() {
+                                              tempPhotoBytes = bytes;
+                                              tempPhotoBase64 = base64Encode(bytes);
+                                              photoRemoved = false;
+                                              dialogError = null;
+                                            });
+                                          } catch (e) {
+                                            setDialogState(() {
+                                              dialogError = 'Gagal memilih foto: $e';
+                                            });
+                                          }
+                                        },
+                                  icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                                  label: const Text('Ganti Foto'),
+                                ),
+                                if (tempPhotoBytes != null)
+                                  TextButton.icon(
+                                    onPressed: saving
+                                        ? null
+                                        : () {
+                                            setDialogState(() {
+                                              tempPhotoBytes = null;
+                                              tempPhotoBase64 = '';
+                                              photoRemoved = true;
+                                            });
+                                          },
+                                    icon: const Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                                    label: const Text('Hapus', style: TextStyle(color: Colors.red)),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+
+                      if (dialogError != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.red.shade200),
+                          ),
+                          child: Text(
+                            dialogError!,
+                            style: TextStyle(color: Colors.red.shade800, fontSize: 12.5),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+
+                      TextFormField(
+                        initialValue: currentUsername,
+                        enabled: false,
+                        decoration: const InputDecoration(
+                          labelText: 'Username',
+                          prefixIcon: Icon(Icons.alternate_email, size: 18),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      TextField(
+                        controller: namaCtrl,
+                        onChanged: (_) => setDialogState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Nama Lengkap',
+                          prefixIcon: Icon(Icons.badge_outlined, size: 18),
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      TextField(
+                        controller: passCtrl,
+                        obscureText: obscurePass,
+                        decoration: InputDecoration(
+                          labelText: 'Password Baru (Opsional)',
+                          hintText: 'Kosongkan jika tidak ingin mengganti',
+                          prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: IconButton(
+                            onPressed: () => setDialogState(() => obscurePass = !obscurePass),
+                            icon: Icon(
+                              obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving ? null : () => Navigator.of(ctx).pop(),
+                  child: const Text('Batal'),
+                ),
+                ElevatedButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final newName = namaCtrl.text.trim();
+                          final newPass = passCtrl.text.trim();
+                          if (newName.length < 2) {
+                            setDialogState(() => dialogError = 'Nama lengkap minimal 2 karakter.');
+                            return;
+                          }
+                          if (newPass.isNotEmpty && newPass.length < 4) {
+                            setDialogState(() => dialogError = 'Password baru minimal 4 karakter.');
+                            return;
+                          }
+
+                          setDialogState(() {
+                            saving = true;
+                            dialogError = null;
+                          });
+
+                          try {
+                            final updated = await IphoneApi.updateProfile(
+                              username: currentUsername,
+                              namaLengkap: newName,
+                              newPassword: newPass.isEmpty ? null : newPass,
+                              fotoProfil: photoRemoved ? '' : tempPhotoBase64,
+                            );
+
+                            if (!mounted) return;
+                            setState(() {
+                              currentNamaLengkap = updated.namaLengkap;
+                              currentFotoProfilBase64 = updated.fotoProfil;
+                              currentFotoProfilBytes = _decodeBase64Safe(updated.fotoProfil);
+                            });
+
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: const Text('Profil berhasil diperbarui dan tersimpan di database!'),
+                                backgroundColor: Colors.green.shade700,
+                              ),
+                            );
+                          } catch (e) {
+                            setDialogState(() {
+                              saving = false;
+                              dialogError = e.toString().replaceFirst('Exception: ', '');
+                            });
+                          }
+                        },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1E429F),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                  child: saving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Simpan Perubahan'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    namaCtrl.dispose();
+    passCtrl.dispose();
+  }
+
+  Future<void> _confirmLogout() async {
+    final bool? shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Konfirmasi Log Out', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text('Apakah Anda yakin ingin keluar dari akun @$currentUsername?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFC81E1E),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Log Out'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldLogout == true && mounted) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LoginPage()),
+      );
     }
   }
 
@@ -557,7 +874,6 @@ class _HomePageState extends State<HomePage> {
   // PREDIKSI HARGA XGBOOST
   // ===========================================================================
   Future analyze() async {
-    // Validasi konsistensi jika pengguna sedang memakai mode foto/screenshot
     if (uploadedPhotoCount > 0 && visionResult == null) {
       setState(() => error =
           'Anda sudah mengunggah $uploadedPhotoCount/6 foto fisik. Lengkapi 6 foto hingga analisis selesai, atau hapus foto untuk isi Kondisi Fisik secara manual.');
@@ -606,6 +922,125 @@ class _HomePageState extends State<HomePage> {
     } finally {
       setState(() => loading = false);
     }
+  }
+
+  // ===========================================================================
+  // WIDGET FOTO PROFIL + POPOVER (EDIT PROFIL & LOG OUT) DI BAWAH SIDEBAR
+  // ===========================================================================
+  Widget buildProfilePopoverButton() {
+    return PopupMenuButton<String>(
+      tooltip: 'Menu Profil',
+      offset: const Offset(0, -125),
+      elevation: 8,
+      color: Colors.white,
+      surfaceTintColor: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.grey.shade200),
+      ),
+      onSelected: (value) {
+        if (value == 'edit_profile') {
+          _showEditProfileDialog();
+        } else if (value == 'logout') {
+          _confirmLogout();
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          value: 'edit_profile',
+          child: Row(
+            children: [
+              Icon(Icons.edit_outlined, size: 20, color: Colors.indigo.shade800),
+              const SizedBox(width: 12),
+              const Text(
+                'Edit Profil',
+                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+        const PopupMenuDivider(height: 8),
+        const PopupMenuItem<String>(
+          value: 'logout',
+          child: Row(
+            children: [
+              Icon(Icons.logout_rounded, size: 20, color: Color(0xFFC81E1E)),
+              SizedBox(width: 12),
+              Text(
+                'Log Out',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                  color: Color(0xFFC81E1E),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      child: Container(
+        width: isSidebarExpanded ? 196 : 56,
+        height: 58,
+        padding: EdgeInsets.symmetric(horizontal: isSidebarExpanded ? 10 : 0),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0), width: 1.2),
+        ),
+        child: Row(
+          mainAxisAlignment:
+              isSidebarExpanded ? MainAxisAlignment.start : MainAxisAlignment.center,
+          children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: const Color(0xFF1E429F),
+              backgroundImage: currentFotoProfilBytes != null
+                  ? MemoryImage(currentFotoProfilBytes!)
+                  : null,
+              child: currentFotoProfilBytes == null
+                  ? Text(
+                      _getInitials(currentNamaLengkap),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    )
+                  : null,
+            ),
+            if (isSidebarExpanded) ...[
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      currentNamaLengkap,
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13.5,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      '@$currentUsername',
+                      style: const TextStyle(
+                        color: Color(0xFF64748B),
+                        fontSize: 11.5,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.unfold_more_rounded, color: Color(0xFF64748B), size: 18),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   // ===========================================================================
@@ -676,45 +1111,11 @@ class _HomePageState extends State<HomePage> {
 
           const Spacer(),
           Divider(color: Colors.grey.shade200, thickness: 1, height: 1),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          Tooltip(
-            message: 'Muat Ulang Database',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(16),
-              onTap: () => loadData(),
-              child: Container(
-                width: isSidebarExpanded ? 190 : 52,
-                height: 52,
-                padding: EdgeInsets.symmetric(horizontal: isSidebarExpanded ? 14 : 0),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFDF2F2),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  mainAxisAlignment: isSidebarExpanded ? MainAxisAlignment.start : MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.logout_rounded, color: Color(0xFFC81E1E), size: 24),
-                    if (isSidebarExpanded) ...[
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Text(
-                          'Refresh Data',
-                          style: TextStyle(
-                            color: Color(0xFFC81E1E),
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
+          // FOTO PROFIL DENGAN POPOVER (EDIT PROFIL & LOG OUT)
+          buildProfilePopoverButton(),
+          const SizedBox(height: 18),
         ],
       ),
     );
@@ -1160,7 +1561,6 @@ class _HomePageState extends State<HomePage> {
 
   // ===========================================================================
   // PANEL 2: UPLOAD SCREENSHOT BATTERY HEALTH & MENGENAI / TIPE HP (OPSIONAL)
-  // DITEMPATKAN DI BAWAH DETEKSI FISIK
   // ===========================================================================
   Widget buildOptionalScreenshotCard() {
     return Container(
@@ -1472,15 +1872,12 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const Divider(height: 24),
 
-                // 1. PANEL DETEKSI KONDISI FISIK 6 SISI
                 buildVisionScannerCard(),
                 const SizedBox(height: 16),
 
-                // 2. PANEL SCREENSHOT BATTERY HEALTH & MENGENAI / TIPE HP (DI BAWAH DETEKSI FISIK)
                 buildOptionalScreenshotCard(),
                 const SizedBox(height: 20),
 
-                // BARIS 1: SERI & MODEL (TERKUNCI JIKA SCREENSHOT MENGENAI DIUPLOAD)
                 Row(
                   children: [
                     Expanded(
@@ -1547,7 +1944,6 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
-                // BARIS 2: STORAGE & BATTERY HEALTH (TERKUNCI JIKA SCREENSHOT BH DIUPLOAD)
                 Row(
                   children: [
                     Expanded(
@@ -1591,7 +1987,6 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
-                // BARIS 3: KONDISI FISIK (TERKUNCI JIKA FOTO FISIK DIUPLOAD/DIAMBIL) & KELENGKAPAN
                 Row(
                   children: [
                     Expanded(
@@ -1640,7 +2035,6 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
-                // BARIS 4: STATUS GARANSI & SISA GARANSI
                 Row(
                   children: [
                     Expanded(
