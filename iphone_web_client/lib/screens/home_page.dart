@@ -1195,6 +1195,7 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Material(
         color: const Color(0xFF3F70CA),
+        elevation: 2,
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
@@ -2153,7 +2154,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
 
-        if (result != null && error == null)
+        if (result != null && error == null) ...[
           Card(
             elevation: 3,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -2324,6 +2325,13 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
+          const SizedBox(height: 16),
+          buildStoreButton(
+            title: 'WHATSAPP UNTUK JUAL HP di GETLY',
+            url: 'http://wa.me/6281367771217',
+            imagePath: 'assets/images/wa.jpg',
+          ),
+        ],
       ],
     );
   }
