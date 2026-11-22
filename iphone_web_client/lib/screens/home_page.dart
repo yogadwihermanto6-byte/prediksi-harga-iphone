@@ -556,49 +556,6 @@ class _HomePageState extends State<HomePage> {
   // ===========================================================================
   // 1. FUNGSI AMBIL GAMBAR KONDISI FISIK 6 SISI
   // ===========================================================================
-  Future<void> pilihBanyakGambarDariFile() async {
-    try {
-      final List<XFile> pickedFiles = await _picker.pickMultiImage(
-        maxWidth: 1280,
-        imageQuality: 85,
-      );
-      if (pickedFiles.isEmpty) return;
-
-      if (pickedFiles.length > 6) {
-        setState(() {
-          visionError =
-              'Maksimal foto adalah 6 (Depan, Belakang, Atas, Bawah, Kanan, Kiri). Hanya 6 foto pertama yang diambil.';
-        });
-      } else {
-        setState(() => visionError = null);
-      }
-
-      final int limit = pickedFiles.length > 6 ? 6 : pickedFiles.length;
-      for (int i = 0; i < limit; i++) {
-        final bytes = await pickedFiles[i].readAsBytes();
-        sideImages[i] = bytes;
-        sideFilenames[i] = pickedFiles[i].name.isNotEmpty
-            ? pickedFiles[i].name
-            : 'sisi_${sideLabels[i].toLowerCase()}.jpg';
-      }
-
-      setState(() {
-        visionResult = null;
-      });
-
-      if (uploadedPhotoCount == 6) {
-        await deteksiKondisiFisik6Sisi();
-      } else {
-        setState(() {
-          visionError =
-              'Baru terisi $uploadedPhotoCount/6 foto. Lengkapi 6 foto untuk analisa otomatis, atau hapus foto untuk mengisi Kondisi Fisik secara manual.';
-        });
-      }
-    } catch (e) {
-      setState(() => visionError = 'Gagal memilih file gambar: $e');
-    }
-  }
-
   Future<void> pilihSatuFotoSlot(int index) async {
     try {
       final XFile? file = await _picker.pickImage(
@@ -1330,16 +1287,6 @@ class _HomePageState extends State<HomePage> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.indigo.shade700,
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: detectingImage ? null : pilihBanyakGambarDariFile,
-                icon: const Icon(Icons.upload_file_rounded, size: 18),
-                label: const Text('Pilih Gambar dari File (6 Foto)'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.indigo.shade800,
-                  side: BorderSide(color: Colors.indigo.shade400),
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                 ),
               ),
