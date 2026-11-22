@@ -22,7 +22,7 @@ class HomePage extends StatefulWidget {
   });
 
   @override
-  State createState() => _HomePageState();
+  State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
@@ -93,7 +93,8 @@ class _HomePageState extends State<HomePage> {
 
   final kondisiList = ['Seperti Baru', 'Bagus', 'Cukup Bagus', 'Lecet'];
   final kelengkapanList = ['Fullset', 'Unit Only'];
-  final bulanGaransiList = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  // 0 = 0/Habis, 1..12 = 1 Bulan s/d 12 Bulan
+  final bulanGaransiList = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
   final List<String> sideLabels = const [
     'Depan',
@@ -107,32 +108,32 @@ class _HomePageState extends State<HomePage> {
   final storeLinks = [
     {
       'title': 'SALURAN GETLY - WHATSAPP CHANNEL',
-      'url': 'https://whatsapp.com/',
+      'url': 'https://whatsapp.com/channel/0029Vb6W929KQuJScubkNw16',
       'image': 'assets/images/wa.jpg',
     },
     {
-      'title': 'TIKTOK SHOP GETLY',
-      'url': 'https://www.tiktok.com/',
-      'image': 'assets/images/TikTok.jpg',
+      'title': 'WHATSAPP UNTUK BELI HP di GETLY',
+      'url': 'http://wa.me/628131656644',
+      'image': 'assets/images/wa.jpg',
     },
     {
-      'title': 'SHOPEE SHOP GETLY',
-      'url': 'https://shopee.co.id/',
-      'image': 'assets/images/shopee.jpg',
+      'title': 'WHATSAPP UNTUK JUAL HP di GETLY',
+      'url': 'http://wa.me/6281367771217',
+      'image': 'assets/images/wa.jpg',
     },
     {
       'title': 'KATALOG GETLY',
-      'url': 'https://linktr.ee/',
+      'url': 'https://www.instagram.com/getly.catalog',
       'image': 'assets/images/getly.png',
     },
     {
       'title': 'INSTAGRAM',
-      'url': 'https://www.instagram.com/',
+      'url': 'https://www.instagram.com/getly.id',
       'image': 'assets/images/ig.jpg',
     },
     {
       'title': 'WHATSAPP CUSTOMER SERVICE',
-      'url': 'https://wa.me/6281234567890',
+      'url': 'https://wa.me/6285181302488',
       'image': 'assets/images/wa.jpg',
     },
   ];
@@ -182,17 +183,10 @@ class _HomePageState extends State<HomePage> {
   bool get isDeviceInfoLocked => aboutScreenshotBytes != null;
   bool get isAnyVisionBusy => detectingImage || detectingBh || detectingAbout;
 
-  List getAvailableGaransi() {
-    if (selectedSeri == 'Seri 16' || selectedSeri == 'Seri 17') {
-      return [
-        'Ex Internasional',
-        'Resmi Indonesia (Habis)',
-        'Resmi Indonesia (Aktif)'
-      ];
-    }
+  List<String> getAvailableGaransi() {
     return [
       'Ex Internasional',
-      'Resmi Indonesia (Habis)',
+      'Resmi Indonesia',
     ];
   }
 
@@ -320,7 +314,6 @@ class _HomePageState extends State<HomePage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Preview Foto Profil + Tombol Ubah/Hapus Foto
                       Center(
                         child: Column(
                           children: [
@@ -902,7 +895,19 @@ class _HomePageState extends State<HomePage> {
     });
 
     try {
-      final int sisaBln = selectedGaransi == 'Resmi Indonesia (Aktif)' ? selectedSisaGaransi : 0;
+      // Pemetaan otomatis agar sesuai dengan label training XGBoost di backend
+      String statusGaransiApi = 'Ex Internasional';
+      int sisaBln = 0;
+
+      if (selectedGaransi == 'Resmi Indonesia') {
+        if (selectedSisaGaransi == 0) {
+          statusGaransiApi = 'Resmi Indonesia (Habis)';
+          sisaBln = 0;
+        } else {
+          statusGaransiApi = 'Resmi Indonesia (Aktif)';
+          sisaBln = selectedSisaGaransi;
+        }
+      }
 
       final value = await IphoneApi.predict(
         model: selectedModel,
@@ -911,7 +916,7 @@ class _HomePageState extends State<HomePage> {
         batteryHealth: bh,
         kondisiFisik: selectedKondisi,
         kelengkapan: selectedKelengkapan,
-        statusGaransi: selectedGaransi,
+        statusGaransi: statusGaransiApi,
         sisaGaransi: sisaBln,
       );
 
@@ -1113,7 +1118,6 @@ class _HomePageState extends State<HomePage> {
           Divider(color: Colors.grey.shade200, thickness: 1, height: 1),
           const SizedBox(height: 14),
 
-          // FOTO PROFIL DENGAN POPOVER (EDIT PROFIL & LOG OUT)
           buildProfilePopoverButton(),
           const SizedBox(height: 18),
         ],
@@ -1843,7 +1847,7 @@ class _HomePageState extends State<HomePage> {
   // HALAMAN 1: MENU PREDIKSI HARGA
   // ===========================================================================
   Widget buildPrediksiView() {
-    final bool isGaransiAktif = selectedGaransi == 'Resmi Indonesia (Aktif)';
+    final bool isResmiIndonesia = selectedGaransi == 'Resmi Indonesia';
     final currentModels = seriToModels[selectedSeri]!;
     if (!currentModels.contains(selectedModel)) {
       selectedModel = currentModels.first;
@@ -1853,6 +1857,10 @@ class _HomePageState extends State<HomePage> {
       selectedStorage = currentStorages.first;
     }
     final currentGaransiList = getAvailableGaransi();
+    if (!currentGaransiList.contains(selectedGaransi)) {
+      selectedGaransi = currentGaransiList.first;
+      selectedSisaGaransi = 0;
+    }
     final bhRange = seriToBhRange[selectedSeri]!;
 
     return Column(
@@ -1878,6 +1886,7 @@ class _HomePageState extends State<HomePage> {
                 buildOptionalScreenshotCard(),
                 const SizedBox(height: 20),
 
+                // BARIS 1: SERI & MODEL
                 Row(
                   children: [
                     Expanded(
@@ -1944,6 +1953,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
+                // BARIS 2: STORAGE & BATTERY HEALTH
                 Row(
                   children: [
                     Expanded(
@@ -1987,6 +1997,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
+                // BARIS 3: KONDISI FISIK & KELENGKAPAN
                 Row(
                   children: [
                     Expanded(
@@ -2035,6 +2046,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 16),
 
+                // BARIS 4: STATUS GARANSI (EX INTER / RESMI INDONESIA) & SISA GARANSI (0/HABIS - 12 BULAN)
                 Row(
                   children: [
                     Expanded(
@@ -2046,15 +2058,16 @@ class _HomePageState extends State<HomePage> {
                           border: OutlineInputBorder(),
                         ),
                         items: currentGaransiList
-                            .map((g) => DropdownMenuItem<String>(value: g.toString(), child: Text(g.toString())))
+                            .map((g) => DropdownMenuItem<String>(
+                                  value: g,
+                                  child: Text(g),
+                                ))
                             .toList(),
                         onChanged: (val) {
                           if (val == null) return;
                           setState(() {
                             selectedGaransi = val;
-                            if (selectedGaransi == 'Resmi Indonesia (Aktif)') {
-                              selectedSisaGaransi = 6;
-                            } else {
+                            if (selectedGaransi == 'Ex Internasional') {
                               selectedSisaGaransi = 0;
                             }
                           });
@@ -2063,27 +2076,38 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(width: 16),
                     Expanded(
-                      child: isGaransiAktif
+                      child: isResmiIndonesia
                           ? DropdownButtonFormField<int>(
                               key: ValueKey('sisa_$selectedSisaGaransi'),
-                              value: selectedSisaGaransi == 0 ? 6 : selectedSisaGaransi,
+                              value: bulanGaransiList.contains(selectedSisaGaransi)
+                                  ? selectedSisaGaransi
+                                  : 0,
                               decoration: const InputDecoration(
                                 labelText: 'Sisa Garansi (bln)',
                                 border: OutlineInputBorder(),
                               ),
                               items: bulanGaransiList
-                                  .map((b) => DropdownMenuItem<int>(value: b, child: Text('$b Bulan')))
+                                  .map((b) => DropdownMenuItem<int>(
+                                        value: b,
+                                        child: Text(b == 0 ? '0/Habis' : '$b Bulan'),
+                                      ))
                                   .toList(),
                               onChanged: (val) {
-                                if (val != null) setState(() => selectedSisaGaransi = val);
+                                if (val != null) {
+                                  setState(() => selectedSisaGaransi = val);
+                                }
                               },
                             )
                           : TextFormField(
+                              key: ValueKey('sisa_locked_$selectedGaransi'),
                               enabled: false,
-                              decoration: const InputDecoration(
-                                labelText: 'Sisa Garansi (bln)',
-                                hintText: '- (0 Bulan)',
-                                border: OutlineInputBorder(),
+                              initialValue: '- (0 Bulan)',
+                              decoration: InputDecoration(
+                                labelText: 'Sisa Garansi (bln) - Terkunci',
+                                border: const OutlineInputBorder(),
+                                filled: true,
+                                fillColor: Colors.grey.shade200,
+                                prefixIcon: const Icon(Icons.lock_outline, size: 18),
                               ),
                             ),
                     ),

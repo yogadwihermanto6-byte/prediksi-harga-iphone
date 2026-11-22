@@ -1,7 +1,9 @@
 import io
 import json
 import os
+import pickle
 import re
+from pathlib import Path
 from typing import Optional
 import cv2
 import numpy as np
@@ -9,6 +11,7 @@ from PIL import Image
 
 VALID_KONDISI = ["Seperti Baru", "Bagus", "Cukup Bagus", "Lecet"]
 URUTAN_SISI = ["Depan", "Belakang", "Atas", "Bawah", "Kanan", "Kiri"]
+VISION_MODEL_PATH = Path("models/kondisi_fisik_rf.pkl")
 
 SERI_TO_MODELS = {
     "Seri 11": ["iPhone 11", "iPhone 11 Pro", "iPhone 11 Pro Max"],
@@ -20,7 +23,6 @@ SERI_TO_MODELS = {
     "Seri 17": ["iPhone 17", "iPhone 17 Pro", "iPhone 17 Pro Max"],
 }
 
-# Daftar (model, seri) diurutkan dari nama terpanjang agar "iPhone 13 Pro Max" tidak terpotong menjadi "iPhone 13"
 ALL_MODELS_SORTED = sorted(
     [(model, seri) for seri, models in SERI_TO_MODELS.items() for model in models],
     key=lambda x: len(x[0]),
@@ -28,6 +30,20 @@ ALL_MODELS_SORTED = sorted(
 )
 
 _OCR_ENGINE = None
+_TRAINED_VISION_BUNDLE = None
+
+
+def _get_trained_vision_bundle() -> Optional[dict]:
+    global _TRAINED_VISION_BUNDLE
+    if _TRAINED_VISION_BUNDLE is None and VISION_MODEL_PATH.exists():
+        try:
+            with VISION_MODEL_PATH.open("rb") as f:
+                _TRAINED_VISION_BUNDLE = pickle.load(f)
+            print(f"[Vision ML] Model lokal dimuat dari {VISION_MODEL_PATH}")
+        except Exception as e:
+            print(f"[Vision ML] Gagal memuat {VISION_MODEL_PATH}: {e}")
+            return None
+    return _TRAINED_VISION_BUNDLE
 
 
 def _get_ocr_engine():
@@ -66,7 +82,6 @@ def _cocokkan_model_iphone(text: str) -> tuple[Optional[str], Optional[str]]:
         if re.search(pattern, lower_cleaned):
             return seri_name, model_name
 
-    # Fallback tanpa batas kata jika OCR menempelkan karakter (misal "iPhone13Pro")
     compact = re.sub(r"[^a-z0-9]", "", lower_cleaned)
     for model_name, seri_name in ALL_MODELS_SORTED:
         compact_model = re.sub(r"[^a-z0-9]", "", model_name.lower())
@@ -76,8 +91,53 @@ def _cocokkan_model_iphone(text: str) -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def _extract_cv_features(image_bytes: bytes) -> np.ndarray:
+    pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    img_bgr = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+    img = cv2.resize(img_bgr, (256, 256))
+    h, w = img.shape[:2]
+    crop = img[int(h * 0.12):int(h * 0.88), int(w * 0.12):int(w * 0.88)]
+
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    edges_low = cv2.Canny(blurred, 50, 150)
+    edges_high = cv2.Canny(blurred, 100, 220)
+    edge_d1 = float(np.count_nonzero(edges_low)) / float(edges_low.size)
+    edge_d2 = float(np.count_nonzero(edges_high)) / float(edges_high.size)
+    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+    median = cv2.medianBlur(gray, 9)
+    diff = cv2.absdiff(gray, median)
+    scratch_20 = float(np.count_nonzero(diff > 20)) / float(diff.size)
+    scratch_35 = float(np.count_nonzero(diff > 35)) / float(diff.size)
+    scratch_50 = float(np.count_nonzero(diff > 50)) / float(diff.size)
+
+    gx = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=3)
+    mag = np.sqrt(gx ** 2 + gy ** 2)
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    hist_h = cv2.calcHist([hsv], [0], None, [8], [0, 180]).flatten()
+    hist_s = cv2.calcHist([hsv], [1], None, [8], [0, 256]).flatten()
+    hist_v = cv2.calcHist([hsv], [2], None, [8], [0, 256]).flatten()
+    hist_h /= (hist_h.sum() + 1e-6)
+    hist_s /= (hist_s.sum() + 1e-6)
+    hist_v /= (hist_v.sum() + 1e-6)
+
+    return np.concatenate([
+        [
+            edge_d1, edge_d2, lap_var,
+            scratch_20, scratch_35, scratch_50,
+            float(mag.mean()), float(mag.std()),
+            float(gray.mean()), float(gray.std()),
+        ],
+        hist_h, hist_s, hist_v,
+    ])
+
+
 # =============================================================================
-# 1. DETEKSI KONDISI FISIK 6 SISI (GEMINI VISION + FALLBACK OPENCV)
+# 1. DETEKSI KONDISI FISIK 6 SISI (GEMINI -> MODEL TRAINING FOTO -> OPENCV)
 # =============================================================================
 def _deteksi_6_sisi_gemini(images: list[tuple[bytes, str]]) -> Optional[dict]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -131,7 +191,55 @@ def _deteksi_6_sisi_gemini(images: list[tuple[bytes, str]]) -> Optional[dict]:
             "catatan": catatan,
         }
     except Exception as e:
-        print(f"[Vision 6 Sisi] Gemini fallback ke OpenCV: {e}")
+        print(f"[Vision 6 Sisi] Gemini fallback ke Model Lokal: {e}")
+        return None
+
+
+def _deteksi_6_sisi_model_terlatih(images: list[tuple[bytes, str]]) -> Optional[dict]:
+    bundle = _get_trained_vision_bundle()
+    if bundle is None:
+        return None
+
+    try:
+        clf = bundle["model"]
+        classes = list(clf.classes_)
+
+        X_batch = np.array([_extract_cv_features(img_bytes) for img_bytes, _ in images])
+        probas = clf.predict_proba(X_batch)  # shape: (6, n_classes)
+
+        # Jika salah satu sisi terdeteksi 'Lecet' kuat (>= 45%), prioritaskan Lecet
+        if "Lecet" in classes:
+            lecet_idx = classes.index("Lecet")
+            max_lecet_side = int(np.argmax(probas[:, lecet_idx]))
+            max_lecet_prob = float(probas[max_lecet_side, lecet_idx])
+            if max_lecet_prob >= 0.45:
+                sisi_lecet = URUTAN_SISI[max_lecet_side] if max_lecet_side < len(URUTAN_SISI) else "Bodi"
+                return {
+                    "kondisi_fisik": "Lecet",
+                    "confidence": round(max(65.0, min(96.0, max_lecet_prob * 100)), 1),
+                    "metode": "Random Forest + OpenCV (Model Dataset Foto Lokal)",
+                    "catatan": f"Terdeteksi indikasi lecet pada sisi {sisi_lecet} berdasarkan pencocokan model dataset foto lokal.",
+                }
+
+        # Agregasi probabilitas rata-rata dari ke-6 sisi
+        avg_proba = np.mean(probas, axis=0)
+        best_idx = int(np.argmax(avg_proba))
+        best_label = _normalisasi_label(classes[best_idx])
+        best_conf = round(max(60.0, min(97.0, float(avg_proba[best_idx]) * 100)), 1)
+
+        ringkasan_sisi = [
+            f"{URUTAN_SISI[i]}: {classes[int(np.argmax(probas[i]))]}"
+            for i in range(min(len(images), len(URUTAN_SISI)))
+        ]
+
+        return {
+            "kondisi_fisik": best_label,
+            "confidence": best_conf,
+            "metode": "Random Forest + OpenCV (Model Dataset Foto Lokal)",
+            "catatan": f"Prediksi gabungan 6 sisi ({', '.join(ringkasan_sisi)}).",
+        }
+    except Exception as e:
+        print(f"[Vision ML] Gagal prediksi model lokal, fallback ke OpenCV manual: {e}")
         return None
 
 
@@ -199,9 +307,17 @@ def _deteksi_6_sisi_opencv(images: list[tuple[bytes, str]]) -> dict:
 
 
 def analyze_iphone_multi_condition(images: list[tuple[bytes, str]]) -> dict:
+    # Prioritas 1: Gemini Vision AI (jika GEMINI_API_KEY aktif)
     gemini_result = _deteksi_6_sisi_gemini(images)
     if gemini_result is not None:
         return gemini_result
+
+    # Prioritas 2: Model Random Forest hasil training dari folder 'training/foto ip'
+    trained_result = _deteksi_6_sisi_model_terlatih(images)
+    if trained_result is not None:
+        return trained_result
+
+    # Prioritas 3: Fallback rumus OpenCV manual
     return _deteksi_6_sisi_opencv(images)
 
 
@@ -267,7 +383,7 @@ def _deteksi_bh_ocr_lokal(image_bytes: bytes) -> dict:
             "battery_health": None,
             "confidence": 0.0,
             "metode": "OCR Lokal (Belum Terpasang)",
-            "catatan": "Library rapidocr-onnxruntime belum terpasang dan GEMINI_API_KEY tidak aktif. Jalankan 'python -m pip install -r requirements.txt'.",
+            "catatan": "Library rapidocr-onnxruntime belum terpasang dan GEMINI_API_KEY tidak aktif.",
         }
 
     pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -283,14 +399,12 @@ def _deteksi_bh_ocr_lokal(image_bytes: bytes) -> dict:
             "catatan": "Teks tidak terbaca dari screenshot. Pastikan gambar jelas dan menampilkan layar Kesehatan Baterai.",
         }
 
-    # Filter baris yang berada di bawah status bar (abaikan 10% bagian paling atas)
     body_items = []
     for box, text, score in ocr_result:
         y_center = sum(pt[1] for pt in box) / 4.0
         if y_center > img_h * 0.10:
             body_items.append((y_center, text, float(score)))
 
-    # Cari koordinat Y dari label "Kapasitas Maksimum" / "Maximum Capacity"
     anchor_y = None
     for y_center, text, _ in body_items:
         low = text.lower()
@@ -298,7 +412,6 @@ def _deteksi_bh_ocr_lokal(image_bytes: bytes) -> dict:
             anchor_y = y_center
             break
 
-    # Kumpulkan kandidat persentase (50% - 100%)
     candidates = []
     for y_center, text, score in body_items:
         matches = re.findall(r"(\d{2,3})\s*%", text)
@@ -397,7 +510,7 @@ def _deteksi_device_ocr_lokal(image_bytes: bytes) -> dict:
             "model": None,
             "confidence": 0.0,
             "metode": "OCR Lokal (Belum Terpasang)",
-            "catatan": "Library rapidocr-onnxruntime belum terpasang dan GEMINI_API_KEY tidak aktif. Jalankan 'python -m pip install -r requirements.txt'.",
+            "catatan": "Library rapidocr-onnxruntime belum terpasang dan GEMINI_API_KEY tidak aktif.",
         }
 
     pil_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -413,11 +526,9 @@ def _deteksi_device_ocr_lokal(image_bytes: bytes) -> dict:
             "catatan": "Teks tidak terbaca dari screenshot. Pastikan gambar menampilkan layar Pengaturan > Umum > Mengenai.",
         }
 
-    # Gabungkan semua teks terdeteksi dan cari nama model iPhone 11-17
     all_texts = [text for _, text, _ in ocr_result]
     full_text = " ".join(all_texts)
 
-    # Prioritaskan baris yang persis mengandung kata "iPhone"
     for _, text, score in ocr_result:
         seri, model = _cocokkan_model_iphone(text)
         if seri and model:
@@ -430,7 +541,6 @@ def _deteksi_device_ocr_lokal(image_bytes: bytes) -> dict:
                 "catatan": f"Terdeteksi {model} ({seri}) dari screenshot halaman Mengenai/About.",
             }
 
-    # Cek gabungan teks seluruh layar jika nama model terpisah ke dua box OCR
     seri, model = _cocokkan_model_iphone(full_text)
     if seri and model:
         return {
